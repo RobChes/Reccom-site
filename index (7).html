@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111111">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Job Closeout</title>
+<meta name="claude:search" content="A field job closeout tool. Load a spreadsheet of job addresses, pick the job you finished, tap billing codes with quantities, and get a ready-to-send completion email with a formatted subject line. Attach job photos and share the email to Gmail, or open it prefilled. A map view shows numbered pins for each job, oldest first, with directions. Works like a work-order completion form or job ticket app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a field tool, quick and plain, big tap targets for gloves and sun.
+   IDEA: a work-order ticket that you fill and tear off.
+   PICTURE: the job list itself, then the ticket for the chosen job.
+   COLOUR and TYPE: aluminium, black, one orange pointer; Geist.
+   LAYOUT: one column, sticky top bar, ticket opens as a full sheet. */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#fff,#1e2023);--ink:light-dark(#111,#eceef0);--mute:light-dark(#5c6168,#9aa0a7);--line:light-dark(#d3d5d9,#2e3135);--acc:#ff4f00;--ok:light-dark(#1d7a3e,#4cc77a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,sans-serif;overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 14px;cursor:pointer;font-weight:500}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+input,textarea,select{font-size:16px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+.wrap{max-width:760px;margin:0 auto;padding:0 max(4vw,14px)}
+.hid{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{position:sticky;top:0;z-index:5;background:var(--ink);color:var(--bg)}
+.top .wrap{display:flex;align-items:center;gap:10px;padding-block:10px}
+.top h1{font-size:20px;margin:0;flex:1;letter-spacing:-.01em}
+.top h1 b{color:var(--acc)}
+.top button{background:transparent;color:var(--bg);border-color:#ffffff40}
+.top .wrap>button,.top label.pri{padding:0 12px}
+@media(max-width:420px){.top h1{font-size:17px}.top .wrap{gap:6px}.top .wrap>button,.top label.pri{padding:0 9px;font-size:14px}}
+.top label.pri{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;font-weight:500;cursor:pointer}
+</style>
+<header class="top"><div class="wrap">
+  <h1>Job <b>Closeout</b></h1>
+  <button id="invBtn" type="button">Invoice</button>
+  <button id="setBtn" type="button" aria-label="Settings">Settings</button>
+  <label class="pri" for="file">Load file</label>
+  <input id="file" type="file" accept=".xlsx,.xls,.xlsm,.csv" class="hid">
+</div></header>
+
+<style>
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 6px}
+.bar input{flex:1 1 220px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:var(--card)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.src{font-size:13px;color:var(--mute);margin:4px 0 10px}
+.jobs{list-style:none;padding:0;margin:0 0 40px;display:grid;gap:8px}
+.job{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:12px;padding:12px 14px;cursor:pointer;display:grid;gap:2px}
+.job.done{border-left-color:var(--ok);opacity:.72}
+.job .a{font-weight:700;font-size:17px}
+.job .m{font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 14px}
+.job .m span{white-space:nowrap}
+.tag{font-size:13px;font-weight:700;color:var(--ok)}
+.rep{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--ok);border-radius:12px;padding:12px 14px;margin:0 0 10px}.rep ul{margin:6px 0 10px;padding-left:20px}
+.mapbar{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+#map{height:calc(100dvh - 230px);min-height:360px;border-radius:12px;border:1px solid var(--line);margin-bottom:30px;z-index:0}
+.pin{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;display:grid;place-items:center;font:700 13px Geist,system-ui,sans-serif;box-shadow:0 1px 4px #0007}
+.pin.pd{background:var(--ok)}.pin.pa{border-style:dashed;opacity:.85}
+.me{background:#1a73e8;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 6px #1a73e855}
+.pop{display:grid;gap:4px;min-width:200px;font:14px/1.4 Geist,system-ui,sans-serif;color:#111}
+.pop b{font-size:15px}.pop .row{display:flex;gap:6px;margin-top:6px}.pop button,.pop a{flex:1;min-height:40px;display:flex;align-items:center;justify-content:center;border-radius:8px;font-weight:700;text-decoration:none;font-size:14px}
+.pop button{background:#ff4f00;color:#fff;border:0}.pop a{border:1px solid #ccc;color:#111!important}
+.num{font-weight:700;color:var(--acc)}
+.empty{text-align:center;color:var(--mute);padding:40px 10px}
+</style>
+<main class="wrap" id="listView">
+  <div class="bar">
+    <input id="q" type="search" placeholder="Search address, account, date…" aria-label="Search jobs">
+    <div class="seg" role="group" aria-label="Filter">
+      <button type="button" data-f="open" aria-pressed="true">Open</button>
+      <button type="button" data-f="done" aria-pressed="false">Done</button>
+      <button type="button" data-f="all" aria-pressed="false">All</button>
+    </div>
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" data-v="list" aria-pressed="true">List</button>
+      <button type="button" data-v="map" aria-pressed="false">Map</button>
+    </div>
+  </div>
+  <div class="src" id="src"></div>
+  <div class="rep hid" id="report" role="status"></div>
+  <div class="hid" id="mapWrap">
+    <div class="mapbar"><span class="src" id="geoBar" style="margin:0;flex:1"></span><button type="button" id="meBtn">My location</button></div>
+    <div id="map" role="region" aria-label="Map of jobs"></div>
+  </div>
+  <ul class="jobs" id="jobs"></ul>
+  <p class="src" id="more" style="text-align:center;margin-bottom:40px"></p>
+</main>
+
+<style>
+.sheet{position:fixed;inset:0;z-index:10;background:var(--bg);overflow-y:auto;padding-bottom:40px}
+.sheet .hd{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:2}
+.sheet .hd .wrap{display:flex;align-items:center;gap:10px;padding-block:8px}
+.sheet .hd h2{font-size:18px;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px}
+.sec h3{font-size:15px;margin:0 0 10px;color:var(--mute);font-weight:500}
+dl{margin:0;display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:6px 12px;font-size:15px}
+dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
+.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.code{min-height:52px;font-weight:700;font-size:16px}
+.code[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+.qtys{display:grid;gap:8px;margin-top:12px}
+.qrow{display:grid;grid-template-columns:minmax(0,1fr) 44px 84px 44px;gap:6px;align-items:center}
+.qrow b{font-size:16px}.qrow input{text-align:center;padding:8px 4px}
+.qrow button{padding:0;font-size:20px}
+.cpy{display:flex;gap:8px;align-items:flex-start}
+.cpy input,.cpy textarea{flex:1}
+textarea{min-height:240px;resize:vertical;line-height:1.45}
+.acts{display:grid;gap:8px;margin-top:14px}
+.acts a{display:flex;align-items:center;justify-content:center;min-height:52px;border-radius:12px;text-decoration:none;font-weight:700}
+.acts .g{background:var(--acc);color:#fff}
+.acts .s{border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.note{font-size:14px;color:var(--mute);margin:8px 0 0}
+.photo{display:flex;gap:10px;align-items:center;font-weight:500;background:light-dark(#fff3ec,#2a1c14);border:1px solid var(--acc);border-radius:12px;padding:12px;margin-top:14px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:10px}.thumbs div{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--line)}.thumbs img{width:100%;height:100%;object-fit:cover;display:block}.thumbs button{position:absolute;top:4px;right:4px;min-height:32px;width:32px;padding:0;border-radius:50%;background:#000a;color:#fff;border:0}
+.navb{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-weight:700;text-decoration:none}
+.code small{display:block;font-size:11px;font-weight:500;opacity:.8;line-height:1.2}
+.flags{display:flex;flex-wrap:wrap;gap:8px}
+.flag{min-height:44px;font-weight:600}.flag[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ivl{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.ivl li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}
+.ivl .a{font-weight:700}.ivl .m{font-size:14px;color:var(--mute);grid-column:1}.ivl .amt{font-weight:700;white-space:nowrap;text-align:right}
+.ivl .btns{grid-column:1/-1;display:flex;gap:8px}.ivl .btns button{min-height:36px;font-size:14px}
+.tot{width:100%;border-collapse:collapse;font-size:15px}.tot td,.tot th{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left}
+.tot .n{text-align:right;white-space:nowrap}.tot tfoot td{font-weight:700;border-bottom:0;font-size:17px}
+.big{font:700 clamp(30px,8vw,40px)/1.1 Geist,system-ui,sans-serif;margin:4px 0 2px}
+.rates{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}.rates label{font-size:13px;color:var(--mute)}
+.wk{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.wk button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.warn{color:#c0392b;font-weight:600}
+.nextpay{display:grid;gap:2px;margin-bottom:12px}.nextpay b{font:700 clamp(28px,8vw,36px)/1.1 Geist,system-ui,sans-serif;color:var(--ok)}.nextpay span{color:var(--mute);font-size:14px}
+.calnav{display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px}.calnav b{font-size:17px}.calnav button{width:44px;padding:0;font-size:22px}
+.cal{display:grid;gap:4px}
+.cal .dow,.cal .wkr{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal .dow span{font-size:12px;color:var(--mute);text-align:center}
+.cal .d{min-height:46px;border-radius:8px;background:var(--bg);padding:4px;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:1px;border:1px solid transparent}
+.cal .d.out{opacity:.35}.cal .d.today{border-color:var(--acc)}
+.cal .d.pay{background:var(--ok);color:#fff;font-weight:700}.cal .d.pay small{font-size:10px;font-weight:700;white-space:nowrap}
+.cal .d.paid{opacity:.75}
+.cal .earn{font-size:12px;color:var(--mute);padding:0 2px 6px;display:flex;justify-content:space-between;gap:8px}.cal .earn b{color:var(--ink)}
+.paylist{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px}
+.paylist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:8px 0;border-top:1px solid var(--line)}
+.paylist .amt{font-weight:700;white-space:nowrap;text-align:right}.paylist .m{font-size:13px;color:var(--mute)}
+.paylist .days{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.dc{font-size:12px;padding:2px 6px;border-radius:6px;background:var(--bg);font-weight:600}.dc.z:not(.fut){color:var(--acc);background:light-dark(#fff3ec,#2a1c14)}.dc.fut{opacity:.45}
+.recv{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:14px;color:var(--mute)}
+.recv input{width:130px;min-height:40px;padding:6px 10px}
+.ok2{color:var(--ok);font-weight:700}.bad{color:#c0392b;font-weight:700}.over{color:var(--acc);font-weight:700}
+.tag2{font-size:12px;font-weight:700;padding:1px 6px;border-radius:6px;background:var(--bg)}.tag2.paid{color:var(--ok)}.tag2.due{color:var(--acc)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:20;font-weight:500}
+.lbl{display:block;font-size:14px;color:var(--mute);margin:12px 0 4px}
+</style>
+<section class="sheet hid" id="jobSheet" aria-label="Job ticket">
+  <div class="hd"><div class="wrap">
+    <button type="button" id="back">← Jobs</button>
+    <h2 id="jTitle"></h2>
+  </div></div>
+  <div class="wrap">
+    <div class="sec"><h3>Job details</h3><dl id="jDetails"></dl><a id="navBtn" class="navb" href="#" target="_blank" rel="noopener">Navigate in Google Maps</a></div>
+    <div class="sec">
+      <h3>Billing codes — tap what you did</h3>
+      <div class="codes" id="codes"></div>
+      <div class="qtys" id="qtys"></div>
+      <h3 style="margin-top:16px">Job type (invoice columns)</h3>
+      <div class="flags" id="flags"></div>
+      <label class="lbl" for="compDate">Completed on</label>
+      <input id="compDate" type="date">
+      <label class="lbl" for="notes">Notes (optional — also goes in the invoice Comments column)</label>
+      <textarea id="notes" style="min-height:70px" placeholder="Anything extra for this job"></textarea>
+    </div>
+    <div class="sec">
+      <h3>Email preview — edit anything before sending</h3>
+      <label class="lbl" for="eTo">To</label>
+      <div class="cpy"><input id="eTo" type="email" placeholder="Set a default in Settings"><button type="button" data-copy="eTo">Copy</button></div>
+      <label class="lbl" for="eSub">Subject</label>
+      <div class="cpy"><input id="eSub"><button type="button" data-copy="eSub">Copy</button></div>
+      <label class="lbl" for="eBody">Body</label>
+      <div class="cpy"><textarea id="eBody"></textarea></div>
+      <button type="button" data-copy="eBody" style="margin-top:8px;width:100%">Copy body</button>
+      <div class="sec" style="margin-top:14px">
+        <h3>Photos</h3>
+        <label class="pri" for="pics" style="display:flex;align-items:center;justify-content:center;min-height:52px;border-radius:12px;font-weight:700;cursor:pointer">+ Add photos</label>
+        <input id="pics" type="file" accept="image/*" multiple class="hid">
+        <div class="thumbs" id="thumbs"></div>
+        <p class="note" id="picNote">Photos are shrunk to email size and never saved by the app.</p>
+      </div>
+      <div class="acts">
+        <button type="button" class="pri" id="shareBtn" style="min-height:52px;font-weight:700">Send with photos (share to Gmail)</button>
+        <a class="s" id="mailApp" href="#">Open in Gmail without photos</a>
+        <button type="button" id="doneBtn" style="min-height:52px;font-weight:700">Complete job · add to invoice</button>
+        <button type="button" id="reopenBtn" class="hid" style="min-height:44px">Reopen job (removes it from the invoice)</button>
+      </div>
+      <p class="note"><b>Send with photos</b> opens your share menu — pick Gmail. It fills the body and photos; tap Copy next to To and Subject first if Gmail leaves them blank. <b>Open in Gmail</b> fills To, Subject and Body, then attach photos with the paperclip.</p>
+    </div>
+  </div>
+</section>
+
+<section class="sheet hid" id="setSheet" aria-label="Settings">
+  <div class="hd"><div class="wrap">
+    <button type="button" id="setBack">← Done</button>
+    <h2>Settings</h2>
+  </div></div>
+  <div class="wrap">
+    <div class="sec">
+      <h3>Email</h3>
+      <label class="lbl" for="sTo">Send to (default)</label><input id="sTo" type="email" placeholder="billing@company.com">
+      <label class="lbl" for="sCc">CC (optional)</label><input id="sCc" type="email">
+      <label class="lbl" for="sSub">Subject format — type any column name in braces, like {Request ID} or {Account Num}</label><input id="sSub">
+      <label class="lbl" for="sSign">Sign-off at the bottom of the body</label><textarea id="sSign" style="min-height:70px"></textarea>
+    </div>
+    <div class="sec">
+      <h3>Billing codes</h3>
+      <label class="lbl" for="sCodes">One per line or comma-separated</label><textarea id="sCodes" style="min-height:120px"></textarea>
+    </div>
+    <div class="sec">
+      <h3>Spreadsheet columns</h3>
+      <label class="lbl" for="sAcct">Account number column</label><select id="sAcct"></select>
+      <label class="lbl" for="sAddr">Address column</label><select id="sAddr"></select>
+      <p class="note">The app reads columns D–K into the email, and uses Ticket Date (column B) only to sort oldest first.</p>
+    </div>
+    <div class="sec">
+      <h3>Invoice</h3>
+      <label class="lbl" for="sBroker">Broker email</label><input id="sBroker" type="email" placeholder="broker@company.com">
+      <label class="lbl" for="sInvSub">Invoice email subject — {start} and {end} become the week's dates, {today} today's date</label><input id="sInvSub">
+      <label class="lbl" for="sInvFile">Invoice file name — {today} becomes today's date</label><input id="sInvFile">
+      <label class="lbl">Rates per code</label><div class="rates" id="sRates"></div>
+    </div>
+    <div class="sec">
+      <h3>Reset</h3>
+      <button type="button" id="clrDone">Clear all "done" marks</button>
+    </div>
+  </div>
+</section>
+<section class="sheet hid" id="invSheet" aria-label="Invoice">
+  <div class="hd"><div class="wrap">
+    <button type="button" id="invBack">← Jobs</button>
+    <h2 id="invTitle">Invoice</h2>
+  </div></div>
+  <div class="wrap">
+    <div class="sec">
+      <h3>Pay calendar</h3>
+      <div class="nextpay" id="nextPay"></div>
+      <div class="calnav"><button type="button" id="calPrev" aria-label="Previous month">‹</button><b id="calMonth"></b><button type="button" id="calNext" aria-label="Next month">›</button></div>
+      <div class="cal" id="cal"></div>
+      <ul class="paylist" id="payList"></ul>
+      <p class="note">Weeks run Sunday–Saturday. Each week is paid the Friday two weeks after it ends. Amounts are what the app has added up from your completed jobs; weeks from before you used the app aren't included. Type what actually arrived under Received to check it against the invoice. Weekdays with no jobs show in orange.</p>
+    </div>
+    <div class="wk" id="weeks" role="group" aria-label="Week"></div>
+    <div class="sec">
+      <h3 id="invRange"></h3>
+      <div class="big" id="invTotal">$0.00</div>
+      <div class="src" id="invCount"></div>
+      <div class="acts">
+        <button type="button" class="pri" id="invSave" style="min-height:52px;font-weight:700">1 · Save invoice file</button>
+        <a class="s hid" id="invMail" href="#" style="background:var(--acc);color:#fff;border-color:var(--acc)">2 · Open Gmail to send</a>
+      </div>
+      <p class="note" id="invNote">Android won't let a web page hand an Excel file straight to Gmail, so it's two taps: save the file, then open Gmail. Gmail opens with the broker, subject and message filled in — tap the paperclip, then <b>Attach file</b>, and pick the newest file in Downloads.</p>
+      <div class="cpy" style="margin-top:8px"><input id="invTo" type="email" placeholder="Broker email — set it in Settings"><button type="button" data-copy="invTo">Copy</button></div>
+    </div>
+    <div class="sec"><h3>Jobs on this invoice</h3><ul class="ivl" id="invLines"></ul></div>
+    <div class="sec"><h3>Totals by code</h3><div class="scroll"><table class="tot" id="invTot"></table></div></div>
+  </div>
+</section>
+<div class="toast hid" id="toast" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load=(k,d)=>{try{const v=localStorage.getItem('jc_'+k);return v?JSON.parse(v):d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem('jc_'+k,JSON.stringify(v))}catch(e){}};
+
+const SAMPLE={name:'Sample jobs (load your file to replace)',sample:true,headers:['Contact Name','Street Address','City','State','Zip','Phone','Account Num','Request ID'],
+dates:['12/1/26','12/2/26','12/3/26','12/4/26'],rows:[
+['Sample Customer A','1418 MAPLE RIDGE DR','OCALA','FL','34471','3525550101','11500001','CUI000987654'],
+['Sample Customer B','22 OLD MILL RD','OCALA','FL','34474','3525550102','11500002','CUI000987711'],
+['Sample Customer C','905 CREEKSIDE LN','GAINESVILLE','FL','32608','3525550103','11500003','CUI000988102'],
+['Sample Customer D','37 HARBOR VIEW CT','GAINESVILLE','FL','32605','3525550104','11500004','CUI000988140']]};
+
+const DEF={to:'',cc:'',sub:'{Request ID} Completed drop job',broker:'',invSub:'Invoice {start} - {end}',invFile:'Chessel_SUBCONTRACTOR_DAILY-INVOICE {today}.xlsx',sign:'',codes:['UG1','UG2','UG3','UG31','UG32','UG33','UG7','UG8','UG25','UG20','UG13','UG21'],acct:null,addr:null,date:null};
+let cfg=Object.assign({},DEF,load('cfg',{}));if(cfg.sub==='{account} Completed drop job')cfg.sub=DEF.sub;
+if(!cfg.invFile||/^COX_SUBCONTRACTOR_DAILY-INVOICE/i.test(cfg.invFile))cfg.invFile=DEF.invFile;
+let wb=null,sheet=load('sheet','');
+let data=load('data',null)||SAMPLE;
+// upgrade a job list saved by an older version: keep Contact Name..Request ID, move Ticket Date out
+if(!data.sample&&!data.dates&&data.headers){
+  const H=data.headers.map(h=>h.toLowerCase()),a0=H.findIndex(h=>/contact\s*name/.test(h)),a1=H.findIndex(h=>/request\s*id/.test(h)),td=H.findIndex(h=>/ticket\s*date/.test(h));
+  if(a0>=0&&a1>=a0){
+    data={name:data.name,headers:data.headers.slice(a0,a1+1),rows:data.rows.map(r=>r.slice(a0,a1+1)),
+      dates:data.rows.map(r=>td>=0?String(r[td]||'').split(/\s+/)[0]:''),dateName:'Ticket Date',sortedBy:'Ticket Date'};
+    save('data',data);
+  }
+}
+let done=load('done',{});
+let drafts=load('drafts',{});
+let filter='open',cur=null;
+
+const guess=(re)=>{const i=data.headers.findIndex(h=>re.test(h));return i<0?null:i};
+function cols(){
+  const h=data.headers;
+  const pick=(v,re,fb)=>(v!=null&&h[v]!==undefined)?v:(guess(re)??fb);
+  return {acct:pick(cfg.acct,/acc(oun)?t|acct/i,0),addr:pick(cfg.addr,/addr|street|location/i,1),req:guess(/request\s*id/i),city:guess(/^city$/i)};
+}
+const keyOf=r=>{const c=cols();return c.req!=null&&r[c.req]?r[c.req]:(r[c.acct]||'')+'|'+(r[c.addr]||'')};
+const place=(r,c)=>[r[c.addr],c.city!=null?r[c.city]:''].filter(Boolean).join(', ');
+
+function toast(t){const e=$('toast');e.textContent=t;e.classList.remove('hid');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.add('hid'),1800)}
+
+function visible(q){q=q??$('q').value.trim().toLowerCase();
+  return data.rows.map((r,i)=>({r,i,d:done[keyOf(r)]})).filter(x=>
+    (filter==='all'||(filter==='done')===!!x.d)&&(!q||x.r.join(' ').toLowerCase().includes(q)));}
+function renderList(){
+  const c=cols(),q=$('q').value.trim().toLowerCase();
+  $('src').textContent=(data.sample?'Sample data — ':'')+data.name+' · '+data.rows.length+' jobs'+(data.sortedBy?' · oldest first':'')+' · '+data.rows.filter(r=>done[keyOf(r)]).length+' done';
+  const all=visible(q);
+  if(view==='map'){drawMap(false);$('jobs').innerHTML='';$('more').textContent='';return}
+  const list=all.slice(0,150);
+  $('more').textContent=all.length>150?`Showing 150 of ${all.length} — search to narrow it down.`:'';
+  $('jobs').innerHTML=list.length?list.map(({r,i,d},n)=>`<li class="job${d?' done':''}" data-i="${i}" tabindex="0" role="button">
+    <span class="a"><span class="num">${n+1}.</span> ${esc(place(r,c)||'(no address)')}</span>
+    <span class="m"><span>${esc(c.req!=null&&r[c.req]?r[c.req]:r[c.acct])}</span>${data.dates&&data.dates[i]?`<span>${esc(data.dates[i])}</span>`:''}${d?`<span class="tag">✓ Done ${esc(d.on)}</span>`:''}</span></li>`).join('')
+    :`<li class="empty">${filter==='open'&&data.rows.length?'All jobs in this file are done. Nice.':'No jobs match.'}</li>`;
+}
+
+function openJob(i){
+  pics.forEach(p=>URL.revokeObjectURL(p.url));pics=[];renderPics();cur=i;const r=data.rows[i],c=cols(),k=keyOf(r);
+  const dr=drafts[k]||{sel:{},notes:''};drafts[k]=dr;
+  $('jTitle').textContent=place(r,c)||'Job';
+  $('jDetails').innerHTML=(data.dates&&data.dates[i]?`<dt>${esc(data.dateName||'Ticket Date')}</dt><dd>${esc(data.dates[i])}</dd>`:'')+data.headers.map((h,j)=>r[j]?`<dt>${esc(h)}</dt><dd>${esc(r[j])}</dd>`:'').join('');
+  $('navBtn').href='https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(fullAddr(r));
+  $('notes').value=dr.notes||'';
+  $('eTo').value=cfg.to;
+  $('compDate').value=dr.date||todayISO();
+  doneUI(k);
+  renderCodes();show('jobSheet');window.scrollTo(0,0);$('jobSheet').scrollTop=0;
+}
+function dr(){return drafts[keyOf(data.rows[cur])]}
+function renderCodes(){
+  const d=dr();
+  $('codes').innerHTML=cfg.codes.map(code=>{const ic=invCol(code);return `<button type="button" class="code" data-code="${esc(code)}" aria-pressed="${d.sel[code]!=null}">${esc(code)}${ic?`<small>${esc(ic.desc)}</small>`:''}</button>`}).join('');
+  d.flags=d.flags||[];$('flags').innerHTML=INV_FLAGS.map(f=>`<button type="button" class="flag" data-flag="${f.name}" aria-pressed="${d.flags.includes(f.name)}">${f.name}</button>`).join('');
+  const sel=cfg.codes.filter(code=>d.sel[code]!=null);
+  $('qtys').innerHTML=sel.length?sel.map(code=>`<div class="qrow"><b>${esc(code)}</b>
+    <button type="button" data-step="-1" data-c="${esc(code)}" aria-label="Less ${esc(code)}">−</button>
+    <input inputmode="decimal" data-q="${esc(code)}" value="${esc(d.sel[code])}" aria-label="Quantity ${esc(code)}">
+    <button type="button" data-step="1" data-c="${esc(code)}" aria-label="More ${esc(code)}">+</button></div>`).join(''):'';
+  buildEmail();
+}
+function fill(tpl,r){
+  const c=cols();
+  return tpl.replace(/\{([^}]+)\}/g,(m,n)=>{
+    if(n.toLowerCase()==='account')return r[c.acct]||'';
+    if(n.toLowerCase()==='address')return r[c.addr]||'';
+    const j=data.headers.findIndex(h=>h.toLowerCase()===n.toLowerCase());return j<0?m:(r[j]||'');
+  });
+}
+function buildEmail(){
+  const r=data.rows[cur],d=dr();
+  const sel=cfg.codes.filter(code=>d.sel[code]!=null);
+  let b=data.headers.map((h,j)=>r[j]?`${h}: ${r[j]}`:'').filter(Boolean).join('\n');
+  b+='\n\nBilling codes:\n'+(sel.length?sel.map(code=>`${code} - Qty ${d.sel[code]||1}`).join('\n'):'(none selected)');
+  if(d.notes&&d.notes.trim())b+='\n\nNotes: '+d.notes.trim();
+  if(cfg.sign.trim())b+='\n\n'+cfg.sign.trim();
+  $('eSub').value=fill(cfg.sub,r);$('eBody').value=b;links();save('drafts',drafts);
+}
+function links(){
+  const to=$('eTo').value.trim(),s=$('eSub').value,b=$('eBody').value,e=encodeURIComponent;
+  $('mailApp').href=`mailto:${e(to)}?${cfg.cc?'cc='+e(cfg.cc)+'&':''}subject=${e(s)}&body=${e(b)}`;
+}
+function show(id){for(const s of ['jobSheet','setSheet','invSheet'])$(s).classList.toggle('hid',s!==id);$('listView').classList.toggle('hid',!!id)}
+
+// list events
+$('q').addEventListener('input',renderList);
+document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.f;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderList()}));
+$('jobs').addEventListener('click',e=>{const li=e.target.closest('.job');if(li)openJob(+li.dataset.i)});
+$('jobs').addEventListener('keydown',e=>{const li=e.target.closest('.job');if(li&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openJob(+li.dataset.i)}});
+$('back').addEventListener('click',()=>{show(null);renderList();if(view==='map'&&map)setTimeout(()=>map.invalidateSize(),50)});
+
+// ticket events
+$('codes').addEventListener('click',e=>{const b=e.target.closest('[data-code]');if(!b)return;const d=dr(),c=b.dataset.code;if(d.sel[c]!=null)delete d.sel[c];else d.sel[c]=1;renderCodes()});
+$('qtys').addEventListener('click',e=>{const b=e.target.closest('[data-step]');if(!b)return;const d=dr(),c=b.dataset.c;d.sel[c]=Math.max(0,(parseFloat(d.sel[c])||0)+ +b.dataset.step);renderCodes()});
+$('qtys').addEventListener('input',e=>{const i=e.target.closest('[data-q]');if(!i)return;dr().sel[i.dataset.q]=i.value;buildEmail()});
+$('notes').addEventListener('input',()=>{dr().notes=$('notes').value;buildEmail()});
+for(const id of ['eTo','eSub','eBody'])$(id).addEventListener('input',links);
+document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
+  const el=$(b.dataset.copy);
+  try{await navigator.clipboard.writeText(el.value);toast('Copied')}catch(e){el.focus();el.select();toast('Selected — tap Copy from your keyboard menu')}
+}));
+$('doneBtn').addEventListener('click',()=>{
+  const r=data.rows[cur],k=keyOf(r),d=dr(),was=!!done[k];
+  const sel=cfg.codes.filter(code=>d.sel[code]!=null&&parseFloat(d.sel[code])>0);
+  if(!sel.length&&!confirmOnce('nocodes','No billing codes selected — tap Complete again to add it anyway.'))return;
+  const date=$('compDate').value||todayISO();d.date=date;
+  done[k]={on:fmtMD(date)};
+  inv[k]={date,addr:parts(r).street||place(r,cols()),flags:[...(d.flags||[])],q:Object.fromEntries(sel.map(c=>[c,parseFloat(d.sel[c])||0])),notes:(d.notes||'').trim(),req:cols().req!=null?r[cols().req]:''};
+  pruneInv();save('done',done);save('inv',inv);save('drafts',drafts);doneUI(k);
+  toast(was?'Invoice line updated':'Added to this week\'s invoice');
+});
+$('reopenBtn').addEventListener('click',()=>{const k=keyOf(data.rows[cur]);delete done[k];delete inv[k];save('done',done);save('inv',inv);doneUI(k);toast('Reopened — removed from invoice')});
+$('flags').addEventListener('click',e=>{const b=e.target.closest('[data-flag]');if(!b)return;const d=dr();d.flags=d.flags||[];const f=b.dataset.flag;d.flags=d.flags.includes(f)?d.flags.filter(x=>x!==f):[...d.flags,f];renderCodes()});
+$('compDate').addEventListener('change',()=>{dr().date=$('compDate').value;save('drafts',drafts)});
+function doneUI(k){const on=!!done[k];$('doneBtn').textContent=on?'Update invoice line':'Complete job · add to invoice';$('reopenBtn').classList.toggle('hid',!on)}
+let warned={};function confirmOnce(key,msg){if(warned[key]){warned[key]=0;return true}warned[key]=1;toast(msg);setTimeout(()=>warned[key]=0,5000);return false}
+
+
+// file load
+$('file').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!window.XLSX){toast('Spreadsheet reader still loading — try again');return}
+  try{
+    wb=XLSX.read(await f.arrayBuffer(),{cellDates:false});wb.fname=f.name;
+    useSheet(0);
+  }catch(err){toast('Could not read that file')}
+  e.target.value='';
+});
+
+function parseSheet(n){
+  const ws=wb.Sheets[n];
+  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:''});
+  const rawv=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+  let hi=aoa.findIndex(r=>r.filter(v=>String(v).trim()).length>=3);if(hi<0)return {headers:[],rows:[],dupes:0};
+  const raw=aoa[hi].map(h=>String(h).trim());
+  const body=aoa.slice(hi+1),bodyRaw=rawv.slice(hi+1);
+  const keep=[3,4,5,6,7,8,9,10];                             // columns D through K
+  const headers=keep.map(j=>raw[j]||'Column '+XLSX.utils.encode_col(j));
+  let dj=raw.findIndex(h=>/ticket\s*date/i.test(h));if(dj<0)dj=1;  // Ticket Date, normally column B
+  const when=i=>{const v=bodyRaw[i]?.[dj];
+    if(typeof v==='number')return v;
+    const t=Date.parse(String(v||''));return isNaN(t)?Infinity:t/864e5+25569};
+  const fmt=i=>{const v=bodyRaw[i]?.[dj];return typeof v==='number'?XLSX.SSF.format('m/d/yy',v):String(body[i]?.[dj]??'').trim().split(/\s+/)[0]};      // date only, drop the time
+  let rows=body.map((r,i)=>({r:keep.map(j=>String(r[j]??'').replace(/\s+\n/g,'\n').trim()),t:when(i),d:fmt(i)}))
+    .filter(x=>x.r.filter(Boolean).length>=2);
+  const rq=headers.findIndex(h=>/request\s*id/i.test(h)),ac=headers.findIndex(h=>/acc(oun)?t|acct/i.test(h)),ad=headers.findIndex(h=>/addr|street/i.test(h));
+  const id=r=>(rq>=0&&r[rq])?r[rq].toUpperCase():((r[ac]||'')+'|'+(r[ad]||'')).toUpperCase();
+  if(rq>=0)rows.forEach(x=>x.r[rq]=x.r[rq].toUpperCase());
+  rows.sort((a,b)=>a.t-b.t);
+  const seen=new Map();rows.forEach(x=>seen.set(id(x.r),x));
+  const before=rows.length;rows=[...seen.values()].sort((a,b)=>a.t-b.t);
+  return {headers,rows:rows.map(x=>x.r),dates:rows.map(x=>x.d),dupes:before-rows.length,sortedBy:raw[dj]||'Ticket Date'};
+}
+function useSheet(i){
+  const p=parseSheet(wb.SheetNames[i]);
+  data={name:wb.fname,headers:p.headers,rows:p.rows,dates:p.dates,dateName:p.sortedBy,sortedBy:p.sortedBy};cfg.acct=cfg.addr=null;
+  // clear old listings: forget done marks and drafts for jobs no longer in the file
+  const live=new Set(data.rows.map(keyOf));let gone=0;
+  for(const k of Object.keys(done))if(!live.has(k)){delete done[k];gone++}
+  for(const k of Object.keys(drafts))if(!live.has(k))delete drafts[k];
+  const kept=data.rows.filter(r=>done[keyOf(r)]).length;
+  const liveA=new Set(data.rows.map(aKey));for(const k of Object.keys(geo))if(!liveA.has(k))delete geo[k];save('geo',geo);
+  save('data',data);save('cfg',cfg);save('done',done);save('drafts',drafts);fillCols();renderList();runGeo();
+  if(!p.rows.length){toast('No jobs found on the first tab');return}
+  showReport([`${p.rows.length} jobs loaded${p.sortedBy?`, oldest ${p.sortedBy} first`:''}`,
+    p.dupes?`${p.dupes} duplicate${p.dupes>1?'s':''} removed`:'No duplicates found',
+    gone?`${gone} old job${gone>1?'s':''} from your last file cleared`:'',
+    kept?`${kept} still marked done (under the Done filter)`:''].filter(Boolean));
+}
+function showReport(lines){$('report').innerHTML='<b>File loaded</b><ul>'+lines.map(l=>`<li>${esc(l)}</li>`).join('')+'</ul><button type="button" id="repX">OK</button>';$('report').classList.remove('hid');$('repX').addEventListener('click',()=>$('report').classList.add('hid'))}
+
+// photos: kept in memory for the open job only
+let pics=[];
+function renderPics(){
+  $('thumbs').innerHTML=pics.map((p,i)=>`<div><img src="${p.url}" alt="Photo ${i+1}"><button type="button" data-rm="${i}" aria-label="Remove photo ${i+1}">✕</button></div>`).join('');
+  const mb=pics.reduce((a,p)=>a+p.file.size,0)/1048576;
+  $('picNote').textContent=pics.length?`${pics.length} photo${pics.length>1?'s':''} · ${mb.toFixed(1)} MB${mb>20?' — Gmail limit is 25 MB, remove a few':''}`:'Photos are shrunk to email size and never saved by the app.';
+}
+function shrink(f){return new Promise(res=>{const img=new Image(),u=URL.createObjectURL(f);img.onload=()=>{
+  const k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+  c.toBlob(b=>{const file=new File([b],`photo-${Date.now()}-${Math.random().toString(36).slice(2,6)}.jpg`,{type:'image/jpeg'});res({file,url:URL.createObjectURL(b)})},'image/jpeg',.8)};
+  img.onerror=()=>{URL.revokeObjectURL(u);res({file:f,url:URL.createObjectURL(f)})};img.src=u})}
+$('pics').addEventListener('change',async e=>{const fs=[...e.target.files];e.target.value='';toast('Adding photos…');for(const f of fs)pics.push(await shrink(f));renderPics()});
+$('thumbs').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(!b)return;URL.revokeObjectURL(pics[+b.dataset.rm].url);pics.splice(+b.dataset.rm,1);renderPics()});
+$('shareBtn').addEventListener('click',()=>{
+  const files=pics.map(p=>p.file),payload={title:$('eSub').value,text:$('eBody').value};
+  if(files.length)payload.files=files;
+  if(!navigator.share||(files.length&&navigator.canShare&&!navigator.canShare({files}))){toast(window.self!==window.top?'Sharing is blocked inside Claude — open the app from its own web address':'This browser can\'t share photos — open this page in Chrome');return}
+  navigator.share(payload).catch(err=>{if(err.name!=='AbortError')toast('Share was blocked — open the app from its own web address')});
+});
+
+// ---------- map ----------
+let view='list',map=null,layer=null,meDot=null,geoBusy=false,geo=load('geo',{});
+const hcol=re=>data.headers.findIndex(h=>re.test(h));
+function parts(r){const g=re=>{const j=hcol(re);return j<0?'':String(r[j]||'').trim()};
+  return {street:g(/street|addr/i),city:g(/^city$/i),state:g(/^state$/i),zip:g(/^zip/i).slice(0,5)}}
+const aKey=r=>{const p=parts(r);return [p.street,p.city,p.state,p.zip].join('|').toUpperCase()};
+function fullAddr(r){const p=parts(r);return [p.street,p.city,[p.state,p.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
+const clean=s=>s.replace(/\s+(UNIT|APT|LOT|STE|SUITE|BLDG|TRLR|#).*$/i,'').replace(/\s+/g,' ').trim();
+async function nom(params){
+  const u='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&'+new URLSearchParams(params);
+  const res=await fetch(u,{headers:{'Accept':'application/json'}});if(!res.ok)throw new Error(res.status);
+  const j=await res.json();return j[0]?[+j[0].lat,+j[0].lon]:null}
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function runGeo(){
+  if(geoBusy||data.sample)return;geoBusy=true;
+  const todo=[...new Set(data.rows.map(aKey))].filter(k=>!(k in geo));let n=0,fail=0;
+  for(const k of todo){
+    const r=data.rows.find(x=>aKey(x)===k),p=parts(r);let hit=null,approx=0;
+    try{
+      if(p.street)hit=await nom({street:clean(p.street),city:p.city,state:p.state,postalcode:p.zip});
+      if(!hit&&p.street){await wait(1100);hit=await nom({street:clean(p.street),city:p.city,state:p.state})}
+      if(!hit&&p.zip){await wait(1100);hit=await nom({postalcode:p.zip});approx=1}
+    }catch(e){fail++;if(fail>3){geoMsg('Map lookups paused — no connection. They resume next time you open the map.');break}await wait(3000);continue}
+    geo[k]=hit?[hit[0],hit[1],approx]:0;n++;
+    if(n%5===0)save('geo',geo);
+    geoMsg(`Finding map locations: ${n} of ${todo.length}…`);
+    if(view==='map'&&n%3===0)drawMap(false);
+    await wait(1100);
+  }
+  save('geo',geo);geoBusy=false;if(view==='map')drawMap(false);geoMsg();
+}
+function geoMsg(t){
+  if(t){$('geoBar').textContent=t;return}
+  const v=visible(),miss=v.filter(x=>geo[aKey(x.r)]===0).length,ap=v.filter(x=>geo[aKey(x.r)]&&geo[aKey(x.r)][2]).length,pend=v.filter(x=>!(aKey(x.r) in geo)).length;
+  $('geoBar').textContent=data.sample?'Load your file to see your jobs on the map.':
+    `${v.length} jobs · numbers match the list, 1 = oldest`+(pend?` · ${pend} still locating`:'')+(ap?` · ${ap} dashed = zip code only`:'')+(miss?` · ${miss} not found`:'');
+}
+function initMap(){
+  if(map)return true;if(!window.L){toast('Map is still loading — try again');return false}
+  map=L.map('map');L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+  layer=L.layerGroup().addTo(map);map.setView([29.4,-82.2],9);return true;
+}
+function drawMap(fit){
+  if(!map)return;layer.clearLayers();const b=[];
+  visible().forEach((x,n)=>{const g=geo[aKey(x.r)];if(!g)return;
+    const m=L.marker([g[0],g[1]],{icon:L.divIcon({className:'pin'+(x.d?' pd':'')+(g[2]?' pa':''),html:String(n+1),iconSize:[30,30],iconAnchor:[15,15]}),zIndexOffset:-n});
+    m.on('click',()=>pop(x,g));layer.addLayer(m);b.push([g[0],g[1]])});
+  if(fit&&b.length)map.fitBounds(b,{padding:[30,30],maxZoom:15});geoMsg();
+}
+function pop(x,g){
+  const c=cols(),el=document.createElement('div');el.className='pop';
+  const t=document.createElement('b');t.textContent=place(x.r,c);el.append(t);
+  const m=document.createElement('span');m.textContent=[data.dates?.[x.i],c.req!=null?x.r[c.req]:''].filter(Boolean).join(' · ')+(x.d?' · Done':'')+(g[2]?' · approximate pin':'');el.append(m);
+  const row=document.createElement('div');row.className='row';
+  const o=document.createElement('button');o.type='button';o.textContent='Open job';o.onclick=()=>{map.closePopup();openJob(x.i)};
+  const a=document.createElement('a');a.textContent='Navigate';a.target='_blank';a.rel='noopener';a.href='https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(fullAddr(x.r));
+  row.append(o,a);el.append(row);L.popup({offset:[0,-8]}).setLatLng([g[0],g[1]]).setContent(el).openOn(map);
+}
+document.querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{
+  view=b.dataset.v;document.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  $('mapWrap').classList.toggle('hid',view!=='map');$('jobs').classList.toggle('hid',view==='map');
+  if(view==='map'&&initMap()){setTimeout(()=>{map.invalidateSize();drawMap(true)},50);runGeo()}
+  renderList();
+}));
+$('meBtn').addEventListener('click',()=>{
+  if(!navigator.geolocation||!map){toast('Location not available');return}
+  navigator.geolocation.getCurrentPosition(p=>{const ll=[p.coords.latitude,p.coords.longitude];
+    if(meDot)meDot.setLatLng(ll);else meDot=L.marker(ll,{icon:L.divIcon({className:'me',iconSize:[18,18]}),zIndexOffset:1000}).addTo(map);
+    map.setView(ll,Math.max(map.getZoom(),12))},()=>toast('Location permission was denied'),{enableHighAccuracy:true,timeout:10000});
+});
+
+// ---------- invoice ----------
+const INV_CODES=[['I','UG-1','COAX 1-100',35],['J','UG-2','COAX 101-200',55],['K','UG-3','COAX 201-300',75],['L','UG-31','FIBER 1-100',45],['M','UG-32','FIBER 101-200',70],['N','UG-33','FIBER 201-400',95],['O','UG-7','DW BORE',3],['P','UG-8','ROAD BORE',4],['Q','UG-25','FIBER PULL',0.3],['R','UG-20','TRIP CHARGE',10],['S','UG-13','PED SET',10],['T','UG-21','WHITE LINE',10]].map(([col,code,desc,rate])=>({col,code,desc,rate}));
+const INV_FLAGS=[['C','PRE-BURY'],['D','TEMP'],['E','SPEC'],['F','RG-6'],['G','RG-11'],['H','FIBER']].map(([col,name])=>({col,name}));
+const norm=c=>String(c).toUpperCase().replace(/[^A-Z0-9]/g,'');
+const invCol=code=>INV_CODES.find(x=>norm(x.code)===norm(code));
+const rateOf=ic=>{const v=cfg.rates&&cfg.rates[ic.code];return v!=null&&v!==''&&!isNaN(v)?+v:ic.rate};
+const pad=n=>String(n).padStart(2,'0');
+function todayISO(){const t=new Date();return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())}
+const parseISO=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const toISO=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const fmtDot=s=>{const d=parseISO(s);return (d.getMonth()+1)+'.'+d.getDate()+'.'+String(d.getFullYear()).slice(2)};
+const fmtMD=s=>{const d=parseISO(s);return (d.getMonth()+1)+'/'+d.getDate()};
+function weekStart(s){const d=parseISO(s);d.setDate(d.getDate()-d.getDay());return toISO(d)}  // weeks run Sunday–Saturday
+const payday=w=>addDays(w,19);  // paid the Friday two weeks after the week ends
+const addDays=(s,n)=>{const d=parseISO(s);d.setDate(d.getDate()+n);return toISO(d)};
+const money=n=>'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+let inv=load('inv',{}),invWeek=null;
+function pruneInv(){const t=todayISO();for(const k of Object.keys(inv))if(addDays(payday(weekStart(inv[k].date)),7)<t)delete inv[k]}
+let recv=load('recv',{});
+function pruneRecv(){const t=todayISO();for(const w of Object.keys(recv))if(addDays(payday(w),7)<t)delete recv[w]}
+pruneInv();save('inv',inv);pruneRecv();save('recv',recv);
+function linesFor(wk){return Object.entries(inv).filter(([k,l])=>weekStart(l.date)===wk).map(([k,l])=>({k,...l})).sort((a,b)=>a.date.localeCompare(b.date)||a.addr.localeCompare(b.addr))}
+function lineAmt(l){let t=0;for(const [c,q] of Object.entries(l.q)){const ic=invCol(c);if(ic)t+=q*rateOf(ic)}return t}
+function totals(lines){return INV_CODES.map(ic=>{const q=lines.reduce((a,l)=>a+Object.entries(l.q).filter(([c])=>invCol(c)===ic).reduce((s,[,v])=>s+v,0),0);return {...ic,q,rate:rateOf(ic),amt:q*rateOf(ic)}})}
+const DAYN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+let calM=null;
+const fmtLong=s=>{const d=parseISO(s);return DAYN[d.getDay()]+' '+(d.getMonth()+1)+'/'+d.getDate()};
+function payWeeks(){
+  const t=todayISO(),cw=weekStart(t),ws=new Set(Object.values(inv).map(l=>weekStart(l.date)));ws.add(cw);
+  return [...ws].sort().map(w=>{const L=linesFor(w),amt=L.reduce((a,l)=>a+lineAmt(l),0),p=payday(w);
+    return {w,pay:p,amt,jobs:L.length,status:w===cw?'working':(p<=t?'paid':'due')}});
+}
+function renderPay(){
+  const t=todayISO(),P=payWeeks(),byPay={},byWeek={};P.forEach(x=>{byPay[x.pay]=x;byWeek[x.w]=x});
+  const nxt=P.filter(x=>x.pay>=t&&x.status!=='working').sort((a,b)=>a.pay.localeCompare(b.pay))[0];
+  const cur=P.find(x=>x.status==='working');
+  $('nextPay').innerHTML=nxt?`<span>Next payday · ${esc(fmtLong(nxt.pay))}${nxt.pay===t?' (today)':''}</span><b>${money(nxt.amt)}</b><span>for the week of ${esc(fmtDot(nxt.w))} – ${esc(fmtDot(addDays(nxt.w,6)))}</span>`
+    :`<span>No completed weeks waiting to be paid yet.</span>`;
+  if(!calM){const base=nxt?nxt.pay:t;calM=base.slice(0,7)}
+  const [y,m]=calM.split('-').map(Number),first=toISO(new Date(y,m-1,1)),last=toISO(new Date(y,m,0));
+  $('calMonth').textContent=MON[m-1]+' '+y;
+  let h='<div class="dow">'+DAYN.map(d=>`<span>${d}</span>`).join('')+'</div>';
+  for(let w=weekStart(first);w<=last;w=addDays(w,7)){
+    h+='<div class="wkr">';
+    for(let i=0;i<7;i++){const ds=addDays(w,i),d=parseISO(ds),pw=byPay[ds];
+      const cls=['d',ds.slice(0,7)!==calM?'out':'',ds===t?'today':'',pw&&pw.amt?'pay':'',pw&&pw.amt&&pw.status==='paid'?'paid':''].filter(Boolean).join(' ');
+      h+=`<div class="${cls}"${pw&&pw.amt?` aria-label="Payday ${money(pw.amt)}"`:''}><span>${d.getDate()}</span>${pw&&pw.amt?`<small>${recv[pw.w]!=null&&Math.abs(+recv[pw.w]-pw.amt)<0.005?'✓ ':''}${money(pw.amt).replace('.00','')}</small>`:''}</div>`}
+    h+='</div>';
+    const ew=byWeek[w];
+    if(ew&&(ew.amt||ew.status==='working'))h+=`<div class="earn"><span>${ew.status==='working'?'This week so far':'Earned'} <b>${money(ew.amt)}</b></span><span>→ paid ${esc(fmtLong(ew.pay))}</span></div>`;
+  }
+  $('cal').innerHTML=h;
+  $('payList').innerHTML=P.slice().reverse().map(x=>{
+    const L=linesFor(x.w),days=DAYN.map((dn,i)=>{const ds=addDays(x.w,i),n=L.filter(l=>l.date===ds).length;return `<span class="dc${!n&&i>0&&i<6?' z':''}${ds>t?' fut':''}">${dn} ${n}</span>`}).join('');
+    const rv=recv[x.w],has=rv!=null&&rv!=='';let cmp='';
+    if(has){const diff=+rv-x.amt;cmp=Math.abs(diff)<0.005?'<span class="ok2">✓ Matches</span>':diff<0?`<span class="bad">Short ${money(-diff)}</span>`:`<span class="over">Over ${money(diff)}</span>`}
+    return `<li><span><b>Week of ${esc(fmtDot(x.w))} – ${esc(fmtDot(addDays(x.w,6)))}</b></span><span class="amt">${money(x.amt)}</span>
+    <span class="m">${x.jobs} job${x.jobs===1?'':'s'} · ${x.status==='paid'?'paid':'pays'} ${esc(fmtLong(x.pay))}</span><span class="tag2 ${x.status}">${x.status==='paid'?'Paid':x.status==='due'?'Due':'In progress'}</span>
+    <span class="days">${days}</span>
+    ${x.status!=='working'?`<label class="recv"><span>Received</span><input inputmode="decimal" data-recv="${x.w}" value="${has?esc(rv):''}" placeholder="$ deposited" aria-label="Amount received for week of ${esc(fmtDot(x.w))}">${cmp}</label>`:''}</li>`}).join('');
+}
+$('payList').addEventListener('change',e=>{const i=e.target.closest('[data-recv]');if(!i)return;const v=i.value.replace(/[$,\s]/g,'');if(v===''||isNaN(v))delete recv[i.dataset.recv];else recv[i.dataset.recv]=String(+v);save('recv',recv);renderPay()});
+$('calPrev').addEventListener('click',()=>{const [y,m]=calM.split('-').map(Number);const d=new Date(y,m-2,1);calM=toISO(d).slice(0,7);renderPay()});
+$('calNext').addEventListener('click',()=>{const [y,m]=calM.split('-').map(Number);const d=new Date(y,m,1);calM=toISO(d).slice(0,7);renderPay()});
+function openInv(){
+  pruneInv();const wks=[...new Set(Object.values(inv).map(l=>weekStart(l.date)))].sort().reverse(),cw=weekStart(todayISO());
+  if(!wks.includes(cw))wks.unshift(cw);if(!invWeek||!wks.includes(invWeek))invWeek=cw;
+  $('weeks').innerHTML=wks.length>1?wks.map(w=>`<button type="button" data-wk="${w}" aria-pressed="${w===invWeek}">${w===cw?'This week':'Week of '+fmtMD(w)}</button>`).join(''):'';
+  const L=linesFor(invWeek),T=totals(L),sum=T.reduce((a,t)=>a+t.amt,0);
+  $('invRange').textContent=`Week of ${fmtDot(invWeek)} – ${fmtDot(addDays(invWeek,6))}`;
+  $('invTotal').textContent=money(sum);
+  const extra=[...new Set(L.flatMap(l=>Object.keys(l.q).filter(c=>!invCol(c))))];
+  $('invCount').innerHTML=esc(`${L.length} job${L.length===1?'':'s'}`)+(L.length>74?' · <span class="warn">the sheet only has 74 job rows — send part of the week separately</span>':'')+(extra.length?` · <span class="warn">${esc(extra.join(', '))} not on the invoice sheet</span>`:'');
+  $('invTo').value=cfg.broker||'';
+  $('invLines').innerHTML=L.length?L.map(l=>{const ix=data.rows.findIndex(r=>keyOf(r)===l.k);
+    return `<li><span class="a">${esc(fmtDot(l.date))} · ${esc(l.addr)}</span><span class="amt">${money(lineAmt(l))}</span>
+    <span class="m">${esc(Object.entries(l.q).map(([c,q])=>c+' ×'+q).join(' · ')||'no codes')}${l.flags.length?' · '+esc(l.flags.join(', ')):''}${l.notes?' · '+esc(l.notes):''}</span>
+    <span class="btns">${ix>=0?`<button type="button" data-edit="${ix}">Edit</button>`:''}<button type="button" data-rm="${esc(l.k)}">Remove</button></span></li>`}).join('')
+    :'<li><span class="m">No completed jobs this week yet. Use “Complete job · add to invoice” on a job.</span></li>';
+  $('invTot').innerHTML='<thead><tr><th>Code</th><th>Work</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead><tbody>'+
+    T.filter(t=>t.q).map(t=>`<tr><td>${t.code}</td><td>${t.desc}</td><td class="n">${t.q}</td><td class="n">${money(t.rate)}</td><td class="n">${money(t.amt)}</td></tr>`).join('')+
+    `</tbody><tfoot><tr><td colspan="4">Total</td><td class="n">${money(sum)}</td></tr></tfoot>`;
+  $('invMail').classList.add('hid');
+  renderPay();
+  show('invSheet');$('invSheet').scrollTop=0;
+}
+$('invBtn').addEventListener('click',openInv);
+$('invBack').addEventListener('click',()=>{show(null);renderList()});
+$('weeks').addEventListener('click',e=>{const b=e.target.closest('[data-wk]');if(b){invWeek=b.dataset.wk;openInv()}});
+$('invLines').addEventListener('click',e=>{
+  const ed=e.target.closest('[data-edit]');if(ed){openJob(+ed.dataset.edit);return}
+  const rm=e.target.closest('[data-rm]');if(rm){if(!confirmOnce('rm'+rm.dataset.rm,'Tap Remove again to take this job off the invoice'))return;delete inv[rm.dataset.rm];delete done[rm.dataset.rm];save('inv',inv);save('done',done);openInv()}
+});
+const TPL_B64='UEsDBBQAAAAIAAAAIQB8T4QMbwEAAI8FAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbK2Uy07rMBCG90fiHSJvUePCAh2hpiy4LAEJeIDBnjZW7bE1M5T07Y+SQoWOgFDRTbzI+P8+jy+ziy7Fao0sIVNjTuqpqZBc9oGWjXl6vJn8NZUokIeYCRuzQTEX86M/s8dNQam6FEka06qWc2vFtZhA6lyQuhQXmROo1JmXtoBbwRLt6XR6Zl0mRdKJ9hlmPrvCBbxEra47RdqaPAcy1eW2rkc1BkqJwYGGTHZN/j/IJC8WwaHP7iUhaS2FEby0iJpiXTiQIj+gaqClmMp+CmWMsh/1bVk1YxxqpA1FjrsUv0IMv74kvE+8WyNz8FjdA+stJGyM7aJ9zbx6znlVf5+yb3eGsU4Q6PgHAkO12GE4ObDJLn9MRFtMuP3+3mGIGSOKbiLKoTs/hI6iW2D0D8r92T343n/IHhNxEN1lC4EOLLHL/VbAZ3fPuYh1mXF/g/er2s+eFM4FWcNI83dIKOXXa8b+FfDoP4Pb4Tmd/wNQSwMEFAAAAAgAAAAhAJcIRZjrAAAATwIAAAsAAABfcmVscy8ucmVsc63SwUoDMRAG4LvgO4S5d2dbQUSa7UWE3kTWBxiT6W7YJBOSqNu3Fy/qQi09eP/555thtrs5ePXOuTiJGtZNC4qjEevioOGlf1zdgSqVoiUvkTUcucCuu77aPrOn6iSW0aWi5uBj0TDWmu4Rixk5UGkkcZyDP0gOVEsjecBEZqKBcdO2t5h/d0C36FR7qyHv7Q2o/pj4km45HJzhBzFvgWM9MQJ5rhwt21XKkjhXxwVUT3ngqsGKecqSClJKzRw8KDxN2lxO+ntdDFzJUiU0kvk86CtxVrT+zyMtEz+c2eOH5OlVZPrG4OINuk9QSwMEFAAAAAgAEVaIXb+yhDFyAwAA+AgAAA8AAAB4bC93b3JrYm9vay54bWytlFFvozgQx9/vU1h+J9gGkoBCViGArlK7V7W59u5p5RonWDU4Z5uUqup3P0FC0l77kO0tD9gexr/5e2bM7FtbSbDj2ghVxxCPEAS8ZqoQ9SaGf65yZwqBsbQuqFQ1j+EzN/Db/LfZk9KPD0o9graStYlhae02cl3DSl5RM1JbXreVXCtdUWtGSm9cs9WcFqbk3FbSJQiN3YqKGu4JkT6HodZrwXiqWFPx2u4hmktqhapNKbZmoFXsHFxF9WOzdZiqttSKByGFfe6hEFQsutjUStMHyWPY4gC0GrR6DFqNEWg1GSK1OPgQqhJMK6PWdsRUdRD94fwYuRi/S0H7MQfnkXxX853oSnhCjb/IGh9Z4xMMo/9Nw+iEI1+kBUcagfPZWkh+t+9cQLfb77TqKiUhkNTYrBCWFzGcQCDVE39n0M02aYQsYuihCZpC4M6P/XytQcHXtJF2VfJq4McQj8chCXrXikULabmuqeVLVVte21/UdT17WSrBOLjh/zRCc9M3H5zPWhxQFtEHc01tCRot96FM5LrFqFDMjKTY8VHNrYs5WRfER4ijkHH04KbcPFq1dd/0LP0o9Se6lrI+E+5R7n7+37TMZ62OhpJdWw00312kl9TYW7rjMUQQFIe7fFHEcPrjJfW8DOWT3PFCsnRw7hMnIX7uhMly4nkJWQRJ9gq7ixgxRRtbHgrUMWPoTz75dEXb4QtGUSOKU/wXdHicT17D89ofteuNO8GfzKlVuiVo70VdqKcYOmQaEgTB89GAu+VTv7oXhS1jSELkH22/c7EpbQxxMO2MrSaduBi+4IQslonnO4lHQscPCXZCgsaOly4IJpMsJXi8F+W+UdWXaBhB3V+G226OIehtXYYxBDrqguiLAu8Rwz5GJbvWoBt6zxAjMoVg3Ui5pJL9UV8quie48xlv7aWx/QgaLTrRPlpMUOg7KPMCx5+GxJn6HnGWfkqyYJKlWRK8/sp/Zn8jojfXlpVU25Wm7FHUmxu+Tqjhg16Xt+/UJsE0QV5IHD/HuePjEDlJMvadIM29YILTZRbkJ7VdTtZfFDx1+92c2kZz06nu11H3zg/Wo/HgdqjeuwDRTdqf5AzPW1FvJD/XO78713P5/Wp1da7zZbb6cZ+f7b24StLFT2xY3Nws/l5lfx2DuJ/mdV93d2hXd2iX+b9QSwMEFAAAAAgAAAAhAMLknWn6AAAARAMAABoAAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc62Sy2rDMBBF94X+g5h9LTt9UErkLBoK2bbuBwh5bInoYTRKa/99IQHbgWC68GqYs7j3LO521zvLfjCSCV5AkeXA0KtQG98K+K4+Hl6BUZK+ljZ4FDAgwa68v9t+opXJBE/adMR6Zz0J0Cl1b5yT0ugkZaFD3zvbhOhkoizElndSHWWLfJPnLzzOM6C8ymSHWkA81I/AqqHD/2SHpjEK90GdHPp0o4JTGiwSsErGFpOAy5/1zgLjt/s3a/YnjQ6n+vN7gcWiRLGmxG+IR9KIaRIZEfHzWbZ5XtNGSavetTR+shnRosXTqsPQMmL9laLx7Xwfczza8Kvtl39QSwMEFAAAAAgAEVaIXY8J/OD6EwAAcaQAABgAAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWyt3Vlz2niXx/H7eRWUyhczroqNdnDZfioG7fvWuSa2HFOxwQPK9kzNe58CZEfiK/XEbt104Y+O/oDOEU5+LZTLf/18ehx9Lzfb5Xp1JYhnY2FUrm7Xd8vVlyuhyM0PE2G0rRaru8XjelVeCb/KrfCv6/+4/LHefN0+lGU1+vn0uNpeCQ9V9Xxxfr69fSifFtuz9XO5+vn0eL/ePC2q7dl68+V8+7wpF3f7nZ4ez6XxWDt/WixXwmGFi82frLG+v1/elvP17benclUdFtmUj4tquV5tH5bP25fVnm7/ZLmnxebrt+cPt+un50W1/Lx8XFa/9osKo6fbC+fLar1ZfH4sr4SforK4Hf3cjH5upNHPjfzyNHvHMz0tbzfr7fq+OrtdP9WvmW9/ej49X9y+rsT3/0fLiMr5pvy+3PXv91LSO9dSX9eSfi8mv3Mx7XWx3eHaXHxb3l0J/6Mp2mQqKpMPojief1DGM+3DR2NqfDCn+uTjjT7XPs7E/xWuL++WT+Vqt/NoU95fCR/Fi0/6VBidX1/un+KvZflj23g8qhafs/KxvK3KuytBFEa7Af28Xn/dbXTuroSxcH35vFiVo5/Z8+OyuhIkYfSrfigLo2r97Jf31ax8fLwSZoowWtxWy+9lvNgN/ed1Va2f0uWXh2p/NlTllXC/Wf+7XB1e0P55dy/1sNNhkUIRhdH2v/evfv+4VfncWHj3xEJr34+y/rrv/nHHvtX6uX5FzT1nv5909nfP2bFrIU5+v+Dd4/Pry/PXA9x8/HLgzf2pFG9Gd+X94ttjla5/2OVu4StBVIXR/uS4uPs1L7e35aq6EsZn0n7V2/Xjdv/f0dNyte/W0+LnoWvLu+rhShCVM1XSZUXW1d0B/7U7BUVhdPttW62fPtU1L0sdFpHqRaTXRWTl7C0LyPUC8u9XMT6TVVXRJn++iFIvorwuop9NxmN9Ikp/vIZar6E21pjKsjp9w5vR6jW01zXUM02ZvOV46PUS+usS2pksjeU3vJNJvcSksYSi6m9aY1qvMX1dY3KmK5L4hqaI45cBG/+DtoivYyo2VpGnbzqo4suYir/nVBTPlDe2V3wZVlFuLvO2Iyu+DKvYnFZNU8baGxZ5mVZRbZ4348nb3s/LvIpaY1TeuMbLwIq/J3Z6pohvezsvIytO/sHZJ74MrThtvJ3p9E1TK71MrdScWlGaTN/yhqSXqZV+T60yOZu88UyWXj9e5cZ5+P+/m/PDR/3+t8V8US2uLzfrH6PNfvP2ebH7g6N4sVvz8DvjbLdg9bC8/XqzrvZFXb9DVOH68na3yMfdKvsPyvNabiAzyBxiQEyIBbEhzkEkYVRdCVvh+vL7tTi5PP++Ow51idtRMm2XeCyRxu0Sv6NEbJcEHSVSuyTsKJHbJVFHidIuiTtK1HZJ0lGitUvSjhK9XZJ1lBwd3byj5OjoFs2unW/WP15HUuoYSWly9raJlPara40XcNS6G1YcdW52qJg2KuSjReYdJUerGB0lR/03WXJUYXUs0q6wWXE0H86hQm5UHI2Hy4qj6fBYcTQcPiuOZiNgxdFohKwQjw581FFydODjjpKjw5p0lBwd17Sj5OjAZh0lR0c27yg5OrSFxA+k38e2dYLIg3xmy/jMhswgc4gBMV+k45yyUG1DnIPohzE/ntHmRvVoo9fcqB9t9JsblaONQWvPo2ELDxtF5TCsR7tGrZd7NIOt5zwavua28dnx3DW3Hk9/9ncb87/bWMgvU3b8qasMMlTKfvlJY6gOIimNqVIar+EwVRADYkIsiA1xIC7Eg/iQABJCIkgMSSApJIPkkEJ5+UA57qM6SB9V9FE9fgkzyBxiQEyIBbEhDsSFeBAfEkBCSASJIQkkhWSQHFKofW3UBmmjhjZqaCNkDjEgJsSC2BAH4kI8iA8JICEkgsSQBJJCMkgOKbS+NuqDtFFHG3W0ETKHGBATYkFsiANxIR7EhwSQEBJBYkgCSSEZJIcUel8bJ4O0cYI2TtBGyBxiQEyIBbEhDsSFeBAfEkBCSASJIQkkhWSQHFJM+to4HaSNU7RxijZC5hADYkIsiA1xIC7Eg/iQABJCIkgMSSApJIPkkGLa18ZdfDxEaDVGI2sSG52sqdlKkkEySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSUVNXcwdKJEU2Vzx+GTPSnGSQTJJFskkOySV5JJ8UkEJSRIpJCSklZaScVNTU1dyubO8dzZXYXIlnrsTmggySSbJINskhuSSP5JMCUkiKSDEpIaWkjJSTClHqbe4wuZQos7ny8cuYkeYkg2SSLJJNckguySP5pIAUkiJSTEpIKSkj5aSipq7mDpMPiQyIRIQbs5p2vyR+d5cZEckkWSSb5JBckkfySQEpJEWkmJSQUlJGykmF2AyN9vQXqz61qD0Dw2RLIsOlmlopYW3tIWDCRDJJFskmOSSX5JF8UkAKSREpJiWklJSRclIhqhwCVH1qUXsIhkmmREZTNUlacwi0jiFgPkUySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSIfYGVuIwiZXIyKomqXVNgN7RXuZWJJNkkWySQ3JJHsknBaSQFJFiUkJKSRkpJxViM8iqz3FUfWpRewiGybtEBl41ia3f9sy8SAbJJFkkm+SQXJJH8kkBKSRFpJiUkFJSRspJhTjhDKDqU4vaMzBMWCYyLRMZl5HmJINkkiySTXJILskj+aSAFJIiUkxKSCkpI+WkQuxN0KRhEjSpDnYaQ3YjIeyZ1dT6lGeZQTJJFskmOSSX5JF8UkAKSREpJiWklJSRclIh9WZo0jAZmiSivbPa2r1kZEYySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSIfVGZtIwkZkkdZyqSHdmNbXby9CMZJIskk1ySC7JI/mkgBSSIlJMSkgpKSPlpELqDc2kYUIzSe5oL1OzmtrtZWxGMkkWySY5JJfkkXxSQApJESkmJaSUlJFyUiH1xmbSMLGZpHS0l7mZ1JGbscwgmSSLZJMckkvySD4pIIWkiBSTElJKykg5qZB6L7aShknEJLXjF21H/CUx/iKZJItkkxySS/JIPikghaSIFJMSUkrKSDmpkHqvuJKGCbYkBFszqSPEkhhikUySRbJJDskleSSfFJBCUkSKSQkpJWWknFRIvSGWNEyIJTHEknjhldSRYbHMIJkki2STHJJL8kg+KSCFpIgUkxJSSspIOamQei/GkoZJpySkUzOJSRTJIJkki2STHJJL8kg+KSCFpIgUkxJSSspIOamQeq/HkobJmCRmTBIzJtKcZJBMkkWySQ7JJXkknxSQQlJEikkJKSVlpJxUSL0ZkzxMxiTzKi2ZERNpTjJIJski2SSH5JI8kk8KSCEpIsWkhJSSMlJOKuTehEkeJmGSeZWWzKu0SHOSQTJJFskmOSSX5JF8UkAKSREpJiWklJSRclIh90ZOcuc3MF+/WPx6a4m3tZrXbMnMn0hzkkEySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSIffGT/JA3yXkNVsy0ye5I31imUEySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSIfemT/Iw6ZPMi7Zkhk9yR/jEMoNkkiySTXJILskj+aSAFJIiUkxKSCkpI+WkokXt7g4TPsm8HEvml/3kjjiKZQbJJFkkm+SQXJJH8kkBKSRFpJiUkFJSRspJBekv0qcWtWdgmNBK5tVYMr8pSJqTDJJJskg2ySG5JI/kkwJSSIpIMSkhpaSMlJMK0l+kTy1qj8AwYZfMsEtm2EWakwySSbJINskhuSSP5JMCUkiKSDEpIaWkjJSTiha1mztM1iXzSqyapOY3JmTmXySDZJIskk1ySC7JI/mkgBSSIlJMSkgpKSPlpKJF7e4Ok3/JzL9k5l81tX+DMwAjmSSLZJMckkvySD4pIIWkiBSTElJKykg5qWhR+44anQHYZN/df/I3aYWJmMJEjDQnGSSTZJFskkNySR7JJwWkkBSRYlJCSkkZKScVLWp3uysRU8Rd4/5ZtxmRKYzIlI7LslhmkEySRbJJDskleSSfFJBCUkSKSQkpJWWknFQovRmZMsxlWQpTMYWpmNJxVRbLDJJJskg2ySG5JI/kkwJSSIpIMSkhpaSMlJOKFrW7O0wspjAWUxiLkeYkg2SSLJJNckguySP5pIAUkiJSTEpIKSkj5aSiRe3mDnSrq457XTEVI81JBskkWSSb5JBckkfySQEpJEWkmJSQUlJGykmF0huKKcOEYgpDsZpaX11ReA8skkEySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSofTGXcowcZfCuKsmadzsLvMukkEySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSofQmWcowSZbCJEthkkWakwySSbJINskhuSSP5JMCUkiKSDEpIaWkjJSTCqU3yVKGSbIUJlkK76JFmpMMkkmySDbJIbkkj+STAlJIikgxKSGlpIyUkwqlN8hSWkGW+O7mMshSGGSR5iSDZJIskk1ySC7JI/mkgBSSIlJMSkgpKSPlpELpvZBLHQ/SXJWxVU1i8yvhKnMrkkEySRbJJjkkl+SRfFJACkkRKSYlpJSUkXJSofbmVqo4THcZU9UkNu/noPJSLpJBMkkWySY5JJfkkXxSQApJESkmJaSUlJFyUtGidnelYbrLmKqm1l+HVF69RTJIJski2SSH5JI8kk8KSCEpIsWkhJSSMlJOKtTemEqVh+kuYyqVMRVpTjJIJski2SSH5JI8kk8KSCEpIsWkhJSSMlJOKtTemEpVhmkuY6qaxOb/+lWZU5EMkkmySDbJIbkkj+STAlJIikgxKSGlpIyUkwq1N6dS1WG623Gj9jo9aZ27Hfdq77hZe8fd2jtu195xv/aOG7Z33LG945btHfds77hpe8dd2ztu295x3/aOG7d33Lm949btHfdu77h5e29OpWrDdJc5VU3itNld5lQkg2SSLJJNckguySP5pIAUkiJSTEpIKSkj5aRC7c2pVH2Y7jKnqqn9R2YGVSSDZJIskk1ySC7JI/mkgBSSIlJMSkgpKSPlpELtDarUyTDdZVBVk6g3u8ukimSQTJJFskkOySV5JJ8UkEJSRIpJCSklZaScVKi9SZU6TFKlMqmqSWx+oVRlVEUySCbJItkkh+SSPJJPCkghKSLFpISUkjJSTipa1P5XU4aJqjRGVTW1uqsxqiIZJJNkkWySQ3JJHsknBaSQFJFiUkJKSRkpJxVab1SlDRNVaYyqamp3l1EVySCZJItkkxySS/JIPikghaSIFJMSUkrKSDmp0HqjKm2YqEpjVFVTu7uMqkgGySRZJJvkkFySR/JJASkkRaSYlJBSUkbKSYXWG1Vpw0RVGqOqmtrdZVZFMkgmySLZJIfkkjySTwpIISkixaSElJIyUk4qtN6sShsmq9KYVdXU7i6zKpJBMkkWySY5JJfkkXxSQApJESkmJaSUlJFyUqH1ZlXaMFmVxqyqpnZ3mVWRDJJJskg2ySG5JI/kkwJSSIpIMSkhpaSMlJMKrTer0obJqjRmVTW1u8usimSQTJJFskkOySV5JJ8UkEJSRIpJCSklZaScVGi9WZU2TFalMauqqd1dZlUkg2SSLJJNckguySP5pIAUkiJSTEpIKSkj5aRC682qtGGyKo1ZVU3t7jKrIhkkk2SRbJJDckkeyScFpJAUkWJSQkpJGSknFVpvVqUNk1VpzKq0jqxKY1ZFMkgmySLZJIfkkjySTwpIISkixaSElJIyUk4qtN6sSh8mq9KZVdUkNm8nqjOrIhkkk2SRbJJDckkeyScFpJAUkWJSQkpJGSknFXpvVqUPk1XpSFBuSDPSnGSQTJJFskkOySV5JJ8UkEJSRIpJCSklZaScVOi9UZU+TFSlI0C5Ic1Ic5JBMkkWySY5JJfkkXxSQApJESkmJaSUlJFyUqH3JlX6MEmVjvzkhjQjzUkGySRZJJvkkFySR/JJASkkRaSYlJBSUkbKSYXeG1TpwwRVOuKTG9KMNCcZJJNkkWySQ3JJHsknBaSQFJFiUkJKSRkpJxV6b06lD5NT6UhPbkgz0pxkkEySRbJJDskleSSfFJBCUkSKSQkpJWWknFTovTGVPkxMpSM8uSHNSHOSQTJJFskmOSSX5JF8UkAKSREpJiWklJSRclKh96ZU+jAplY7s5IY0I81JBskkWSSb5JBckkfySQEpJEWkmJSQUlJGykmF3htS6cOEVPohJ1GbzQXNSHOSQTJJFskmOfpLfnN9eT+qroTtw2JT3gmjTXm/33qR7yuWV8JYuM6K4D8d5cLR9f+6PL+/vvx+Pb48/359eX77Ohg9yx0W2D0t9vHesY//jn2Cd+wTvmOf6B37xO/YJ3nHPuk79snesU/+jn2K1nS2z8FhokR9ynMQNCPNSQbJJFkkm+TUpOwO1rUjn544J/qk7wRr1rry6YnbW+u1aj359MTrrfVbtb58euL31gat2kA+PQl6a8NWbSifnoS9tVGrNpJPT6Le2rhVG8unJ3FvbdKqTeTTk6S3Nm3VpvLpSdpbm7VqM/n0JOutzVu1uXx6kvfWFnWtflh395mrTy9yfcoP3cNZcr59KMtqvqgW15fPD+tVWS1v483ofr2qnLv9qC0el19WT/szYndelJv99D0vvpTBYvNludqOHsv7/emiC6PN4UZf+8fV+nn/SBVGn9dVtX56+emhXNyVm91PsjC6X6+r1x/qhbOy+vY8Wm+W5apaVMv16kp4Xm+qzWJZCaOH9Wb57/WqWjzOn5e7f2xhLIy+l5tqeduUzcXy7krYOHeHr/qc/1hvvu7f6vX/AVBLAwQUAAAACAAAACEA1r4NtqMGAACkIQAAEwAAAHhsL3RoZW1lL3RoZW1lMS54bWztWk2P2zYavhfY/0Do7kjWhz8G0RS2bDdNZpIg42TR42uJlhhTpEHSM2MEAYr0tJcFCrRFLwvsrYeiaIEtsMVe9scEaLDb/RELyV+iTSWTZrLbAmMfLFLP874PX5IvX8i6/eFlTtE5FpJwFlrNW46FMIt5QlgaWo/Ho0bHQlIBS4ByhkNriaX14fEfPrgNRyrDOUaXOWXyCEIrU2p+ZNsyznAO8hafY3aZ0ykXOSh5i4vUTgRcEJbm1HYdp2XnQJiFGOQ4tB5MpyTGyHWaHmog13FdNC7MW8cbR0OKc8yULDpiKs7i0nsdu+Qls2bxI5cyogKdAw2tC8ISfjHGl8pCFKSKqAgtp/xYyD6+bW9ZVNWQK8RR+dkQ14xk5pZEkU62TN8P/FZv58FdeTgEDtvD1rC1s1giII4xW8vRrbbdyN+AK6jVpcH6oD3wmjqh4sE7IPSC4qsTvB3BPyCMRlEllBXU6jI4IAT9bn+w5yHYEVoHhLbTG/htnVCiMkrY7ADuBC0v2g55i5lyeseI7wb+qO1u8DuYXVl1KwNMXWUN5vCUixFnqpxxUIQhtZzjKcQ4tCKgZCIIOiFppiw0B8YlDi3HdUaO57jl1y+vVrMMRxgq9HVfLA/7CnlIxoLMVWjdnQOzKpiff/rp5YsfX774+8vPPnv54vuN+0PiHWBplfjLN5//5y+fon//7a+/fPFlDUFWCa+++9Orf/zztQ6UpuyrH179+MPPX//5X99+YcL3BEyq+DHJsUT38QV6xPNikAYXeCLekjLOgGgUyHgOJuRQZRry/hKoEdjHeiSfCMISI/KjxVNN71kmFoqYkPeyXEOeck77XJjHdK90VxnTgqU1/sWiCnwEcG50H+3N9XAxz3BOjEajDGtSH1JgClLMsELFPT7D2MT7hBAtvqckFlzyqUKfENQHYg7MmEyUmXWH5EBhadQ4zkCL0OkT1OfU6GCAz3UosBSo0SimWjQ/goWC3KwaclqFnoDKjELPliLWAi+VAJZiytEwwVIaSQ/EUpN8DyipWQGndJnrUKHIzAg9Ac6r0AGfRRnkc7NuwrIq+GM545wCesiVWQfX90zR5pQAq5/5JwSrt9zsj0mamRdLcWchjHsEc32PLukUsNF8T+Ra7u0JYl4p/UWqLfUTjClcQIIxevyxkcDn3Cz8boZZegcbI3QX9KVbtBmWGK1qIsMUE6mt4DOc8jpJp8u9jLQEloOotX1/pi+f4UQQc6J9QOOZlmiJKHZyjY4HMoer2X2YgbbGirasWb5Lwd56250txdNfQ8JvT+ICrh6hMVBsXjxjIOjEmIzHoOeyHafYYCVvYSZO9Y1cmQ57r0LKCXtjubRXKAX/s0LpPZZI76M4qk01+yVRLfB3WggNYMEe4uKwuamDbuqgmzroNTv8pvq5qX5uqp//Z/WzK3js6lOl0kx+pUdMU0LpmVpSfCLLsklySpIRobRslAa2j7fmWUTFxrcGTAWU10hw9UeisrMM5ji0mqWLVK5tpxLNuQwtx6o1XlZui/yUJ6veZnP7dBWOJKjdDSfY3VCEqVV3q115grj1ULZSWdUQlHavrqPqTtfhmXS0vSvqaDrXJqRrEtJpvlaIXZkeShiC4sl94K+facsYKE6KCVsb2Mzztc95bUj1sbumIXb965tzTUd17ek6qosygwQf9F/zrHe7NZPumpW0O+9n1u3DhEGZ3kIXodXyAsdCMcxDa0pBWSjO50loySKXAU1ZaMVqHe9flW7mQqoByGyFK2+tY5AThQWiJA+tjjYblO3kNd2285vW13V+k/Gz92cbT6c4VjU9u+aJVGsrxtvvii4afKGwOMuSCzShC/EIktAK2s0iigmRahvShIjKQt+Fci+HrXem9lfQbscCnWewPm60NL/Cl9dbPZWBlFL3h2WbojhJR9dyLL+ZtZdJ686Wdn1ie391QEWXV6MrMKe/bueNB8i7HxUVeZ0aeV6NvNpz5TqrhorDVl383NcfWO9yTuyvYbtSkpatgz/m+eQpjtUAT2FBlVw/ibtUAqLNf6fr1FB2bxLOpUILQULrmRP0/MgNoobTCYYN3/OdRifoeY1eEHjNYdB0Bn33uXV8W2V5M1h5H0FO6HL9FkLZf/AmQr6p1G/FPLd5WUTbJbl8E6HpXu1NBESS0HrWckddr9tvNbpeb9TwB/1Ooxu1+o1BK2oPRoMo6HRHzy10XoL9nhf5rWGn0WpGUcNvOcVQOt1G23fdnt/udYZ+7/km9PhSbX430S5FHv8XUEsDBBQAAAAIAAAAIQDyfdCo5wQAAJkhAAANAAAAeGwvc3R5bGVzLnhtbNVaW2/bNhR+H7D/IDDDsAJzdLHkWyUVcRJtBbqiWDJgwzoMtETZRHjRKCqVO+y/D6JkW77FshMnjv0gijqX7zvnkCZFu+9ySrR7JFLMmQfMcwNoiIU8wmzsgd9ug1YPaKmELIKEM+SBKUrBO//bb9xUTgm6mSAktZwSlnpgImUy0PU0nCAK03OeIJZTEnNBoUzPuRjraSIQjNJCiRLdMoyOTiFmoLQwoGETIxSKuyxphZwmUOIRJlhOlS2g0XDwfsy4gCOCPJCbNgy13OwIS8vFzInqXfNDcSh4ymN5HnKq8zjGIVqH29f7OgwXljrCOsyS6eiGtcQ9FwdasnWB7nGRPuC7LKMBlakW8oxJD1jzLq28vI880AVaGc5LHiEPfP9PxuXb78rL2Y9nZ8a5Yfz95u3nHzY++fwGaPoGq71mVv/8FUV/PWxar0j4bszZgotpAk3lbnDH+BcWFM88YIJSzHfTr9o9JKWc7rshJ1xocoIoKqQUZkhRKXMJCR4JrHpjSDGZlv2W6lHxryQpZlyUsEo3K86MmjMxHnkgCAz1WfF4ITAka/7M3rrpTEF4iMyq7Sdj0z8umf4juFTG9yDTWbH8R6b9xOUEh1viFE6gSJGs3FkbyGxM+pYKax6ivUvp6ULUZKgckchm01ZDvI8tUHUpJhlMyHyScUDZ4bsJlBIJFmBCtKp9O02QBxhnqLKjBHeIjwWcmpazh0bKCY4KHOPL9cSMqk7MIpSjyAMduzRdM3eooyqixaeK6DG9VbQOcKQuqe+OuIiQmOeuB2ZdvktQLAt9gccT1ZA8UX64lJwWrQjDMWeQKC8ztSV1tcDxAEURziiYlR3MJJ8lQy/kZk4aiCvBEksDacmTOeAG4qVkE2L664N8Srl4+eLRnzPI1azgGMW3KfINSjsDvkFndz1tUNqbsJxgtifdXSrrZHdpbKC6S+Vow0d/kQFfNVLfDREhN4W13+OlrUwe1zYcRrHhYPMmJqRqlmaqG327lrVdCyYJmX7M6AiJQG1qFr3FL9Hibqi0FvcXBI8ZRaym8ElwiUKpttdV4ur8SrZ1ot3DmObxbspN1Fd5FDssOLvVJlzgr5zJYj0VIiZRtbzM4/29mqteZ9E0Xy+KLwImtyiX85Jfg9Q9ANJyKZrPHC7rQWzlgHhuTEdM4T0SEoc7cW3OY/uAPB47gqb96kru4TA+YcAaJrtBEVonMZu1TwKF/awozC0onLW64eypanm9bnbP/L3XMQzbW7B1jhjO3cGrAbR3ATRfGGCn6TJrGeDxADVe9x21sLqvJSxrE8dRw9I/tbD0TgJQk1VL9wSmy8Zj67nSZ9YQ2XtM4E+4qjrO5PR4CHq11669Ylh6wTDv1YqzBA/8PE2QIJjd1X5ZRhkmErNqoOjrSh+L6iM18DWN1RcAqe9G+WLvXz6WxfH1MjgDaBGKYUbk7fyhBxbtX9RLF2su9Qnfc1lJLdofirc7ZnkwhnL5IZXqqmUCe+Df62G3f3UdWK2eMey17DZyWn1neNVy7Mvh1VXQNyzj8r/aKfojztDVwbfv5qY9SAkOkajYVuhvFn0eqN2U+MsQonwJfN/qGBeOabSCtmG27A7stXqdttMKHNO66tjDaydwauCdAw/bDd00F+idgcQUEczQMv7beq8HituHWOizXOiL/1T4/wNQSwMEFAAAAAgAEVaIXa4trhhMAQAAnAMAABQAAAB4bC9zaGFyZWRTdHJpbmdzLnhtbHWR0W6CMBSG7/cUTe9rKWxuWQCDUJFEhRSI2yXRTkmgdbQu7u0X57IltLvs9+U/5/Qcf3bpO/DBB9VKEUAycSDgYif3rTgEsK4W6AkCpRuxbzopeAA/uYKz8M5XSoNL3wkVwKPWp2eM1e7I+0ZN5ImLS9+9yaFvtJrI4YDVaeDNXh05132HXceZ4r5pBQQ7eRY6gJ4HwVm072ce/4LQV23o6zCJKupjHfr4+r6xKEkYLcsxZimaWhghY7jI5pSNYZxHL4Ag4jh24xDk/uNchyDPdN9t7CV/lL3mTV6L3psy2YJ5zoyVsDxKrOJWrKhXq7GpWFaAeBmx1AgVNAElrcZ4u8wqClbZxgjE+XpNN1WJN3lFjcPUKTJuUKfItTDPxmxhz5q2xR8t7Mk2zoMNGge4fsbWxjWmLBhF85q9Goun62LMyoLGfwwrpcMvUEsDBBQAAAAIAAAAIQAGqFScvQAAAEMBAAAjAAAAeGwvd29ya3NoZWV0cy9fcmVscy9zaGVldDEueG1sLnJlbHONz8FqwzAQBNB7If8g9h7J7iGUYjmXEsi1dT9AldeyqLQS2k1x/j7XJvTQ4zDwhhmOW07qBxvHQhZ63YFC8mWOFCx8Tqf9CygWR7NLhdDCFRmO4+5peMfkJBbiNVZWW07EFlaR+moM+xWzY10q0pbTUlp2wrq0YKrz3y6gee66g2m/DRjvTHWeLbTz3IOarhX/Y5dliR7fir9kJPljwtQWSbB9oEikwKAm1wKKBa0fu8fc669IoMw4mLvr4w1QSwMEFAAAAAgAAAAhAG0QbGKuAAAAEAQAACcAAAB4bC9wcmludGVyU2V0dGluZ3MvcHJpbnRlclNldHRpbmdzMS5iaW5zY0hkqGBQYNBlUGDwYAhgUGDwZ0hjSGPIZEhmSGXwYkhlKGFQYDBhMGMwZTBgUGAoZkhlKGLIZEhlKGYAAUYWZrY7DCbMzu8b2BkZGBleceVzpDAwMvAz6DAyMTBCSR+wOSVgvZQDRiSaCUr/////P7o6F0+/UCWGEwwqzAIMlgv+rcBnJjuSuaNgZAJS4v8EAwNDsG+IF4gtwLCDdo6iMRBgYGCIcAvwYIT6HwBQSwMEFAAAAAgAAAAhAF40NSbTAAAAcwIAABAAAAB4bC9jYWxjQ2hhaW4ueG1sZdLLasMwEIXhfaHvIGZfy+miTYvlLAqF3O8PIGQ1FuhiNKK4b18oJKGczSz+8y2nmY3Bi2+b2aWoaFLVJGw0qXPxouh8+nyakuCiY6d9ilbRj2WatY8PjdHefPTaRTEGH1lRX8rwLiWb3gbNVRpsHIP/SjnowlXKF8lDtrrj3toSvHyu6xcZtIvUNkZkRafXKQmnaELC/115G96uwzUd7/aeQB1QHVDtUe1R7VDtUG1RbVFtUG1QrVGtUa1QrVAtUS1RLVAtUM1RzVGd/yV5e5f2F1BLAwQUAAAACAAAACEA3aXFDkABAABhAgAAEQAAAGRvY1Byb3BzL2NvcmUueG1sfZJbS8MwGIbvBf9DyX2bpN3GFroOVHYhDgQninch+bZFmwNJtN2/l3ZnHN7mfb7nO5By1uo6+QEflDVTRDOCEjDCSmXWU/S6nKdjlITIjeS1NTBFWwhoVt3elMIxYT08e+vARwUhaXVtAhNuijYxOoZxEBvQPGTWgWl1vbJe8xgy69fYcfHF14BzQkZYQ+SSR447YeqORrRXSnFUum9f9wIpMNSgwcSAaUbxiY3gdbha0CdnpFZx6+AqegiPdBvUEWyaJmuKHs0Jofh98fTSr5oq091KAKpKKZjwwKP11SfXEEp89tJdr+YhLqxUKwXybls9dlCysNZDif/G5X6xnQJk0gbFduMfkrfi/mE5R1VO8iIl45QOlzlhwwkrio+u+0X9Saj3Tf43DlJC04Iu6YCRCaOjM+NBUPVzX36K6hdQSwMEFAAAAAgAAAAhAPEcTZB8AQAADwMAABAAAABkb2NQcm9wcy9hcHAueG1snZJBa9wwEIXvhfwHo3tWdhpCWWSFsNuQQ6ELu0nPqjxei8gaoZkYO78+2Ms6TtJTb6M3j6ePmVG3feuzDhI5DKUoVrnIIFisXDiW4vFwf/lDZMQmVMZjgFIMQOJWX3xTu4QREjugrG99oFI0zHEtJdkGWkMrjBD61teYWsO0wnSUWNfOwhbtSwuB5VWe30joGUIF1WWcA8Upcd3x/4ZWaEc+ejoMEUhodRejd9aww6B/9hZ8dheqhK5SctlSW7R7sC/J8aBzJZdPtbfGwyZh1LXxBEq+C+oBzDiynXGJtOp43YFlTBm5VyjFlcj+GoIRphSdSc4EFifb6THVPhIn/QfTMzUATErO4lQuvcvaXetiMrjrT0Y5g2glPyIeHHug3/XOJP4HcbEknhjEgnE/8hVf+M4/fcreYBtNGLSSc/XLhWd6jAfcGobzOD+Kat+YBNUW7TzuWVAPQ4TkR/+mMeEI1dnztTGu/ul037q4WeXf83za+VlT8v2S9RtQSwECFAMUAAAACAAAACEAfE+EDG8BAACPBQAAEwAAAAAAAAAAAAAApIEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUAxQAAAAIAAAAIQCXCEWY6wAAAE8CAAALAAAAAAAAAAAAAACkgaABAABfcmVscy8ucmVsc1BLAQIUAxQAAAAIABFWiF2/soQxcgMAAPgIAAAPAAAAAAAAAAAAAACkgbQCAAB4bC93b3JrYm9vay54bWxQSwECFAMUAAAACAAAACEAwuSdafoAAABEAwAAGgAAAAAAAAAAAAAApIFTBgAAeGwvX3JlbHMvd29ya2Jvb2sueG1sLnJlbHNQSwECFAMUAAAACAARVohdjwn84PoTAABxpAAAGAAAAAAAAAAAAAAApIGFBwAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sUEsBAhQDFAAAAAgAAAAhANa+DbajBgAApCEAABMAAAAAAAAAAAAAAKSBtRsAAHhsL3RoZW1lL3RoZW1lMS54bWxQSwECFAMUAAAACAAAACEA8n3QqOcEAACZIQAADQAAAAAAAAAAAAAApIGJIgAAeGwvc3R5bGVzLnhtbFBLAQIUAxQAAAAIABFWiF2uLa4YTAEAAJwDAAAUAAAAAAAAAAAAAACkgZsnAAB4bC9zaGFyZWRTdHJpbmdzLnhtbFBLAQIUAxQAAAAIAAAAIQAGqFScvQAAAEMBAAAjAAAAAAAAAAAAAACkgRkpAAB4bC93b3Jrc2hlZXRzL19yZWxzL3NoZWV0MS54bWwucmVsc1BLAQIUAxQAAAAIAAAAIQBtEGxirgAAABAEAAAnAAAAAAAAAAAAAACkgRcqAAB4bC9wcmludGVyU2V0dGluZ3MvcHJpbnRlclNldHRpbmdzMS5iaW5QSwECFAMUAAAACAAAACEAXjQ1JtMAAABzAgAAEAAAAAAAAAAAAAAApIEKKwAAeGwvY2FsY0NoYWluLnhtbFBLAQIUAxQAAAAIAAAAIQDdpcUOQAEAAGECAAARAAAAAAAAAAAAAACkgQssAABkb2NQcm9wcy9jb3JlLnhtbFBLAQIUAxQAAAAIAAAAIQDxHE2QfAEAAA8DAAAQAAAAAAAAAAAAAACkgXotAABkb2NQcm9wcy9hcHAueG1sUEsFBgAAAAANAA0AZAMAACQvAAAAAA==';
+async function buildInvoice(lines){
+  if(!window.JSZip)throw new Error('loading');
+  const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main',P=new DOMParser(),S=new XMLSerializer();
+  const zip=await JSZip.loadAsync(TPL_B64,{base64:true});
+  const sh=P.parseFromString(await zip.file('xl/worksheets/sheet1.xml').async('string'),'application/xml');
+  const sd=P.parseFromString(await zip.file('xl/sharedStrings.xml').async('string'),'application/xml'),sst=sd.documentElement;
+  const strs=[...sst.getElementsByTagNameNS(NS,'si')].map(x=>x.textContent);let uses=+sst.getAttribute('count')||strs.length;
+  const sidx=t=>{uses++;let i=strs.indexOf(t);if(i<0){const si=sd.createElementNS(NS,'si'),tt=sd.createElementNS(NS,'t');tt.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');tt.textContent=t;si.appendChild(tt);sst.appendChild(si);strs.push(t);i=strs.length-1}return i};
+  const rows={};for(const rw of sh.getElementsByTagNameNS(NS,'row'))rows[rw.getAttribute('r')]=rw;
+  const cn=L=>[...L].reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0);
+  function cell(col,rn){const rw=rows[rn],ref=col+rn;let c=[...rw.getElementsByTagNameNS(NS,'c')].find(x=>x.getAttribute('r')===ref);if(c)return c;
+    c=sh.createElementNS(NS,'c');c.setAttribute('r',ref);const after=[...rw.getElementsByTagNameNS(NS,'c')].find(x=>cn(x.getAttribute('r').replace(/\d+/g,''))>cn(col));rw.insertBefore(c,after||null);return c}
+  const v=(c,val)=>{const e=sh.createElementNS(NS,'v');e.textContent=String(val);c.appendChild(e)};
+  const setNum=(col,rn,n)=>{const c=cell(col,rn);while(c.firstChild)c.removeChild(c.firstChild);c.removeAttribute('t');v(c,n)};
+  const setStr=(col,rn,t)=>{const c=cell(col,rn);while(c.firstChild)c.removeChild(c.firstChild);c.setAttribute('t','s');v(c,sidx(t))};
+  const setCached=(col,rn,n)=>{const c=cell(col,rn),e=c.getElementsByTagNameNS(NS,'v')[0];if(e)e.textContent=String(n);else v(c,n)};
+  INV_CODES.forEach(ic=>setNum(ic.col,3,rateOf(ic)));
+  lines.slice(0,74).forEach((l,i)=>{const rn=4+i;
+    setStr('A',rn,fmtDot(l.date));setStr('B',rn,l.addr);
+    INV_FLAGS.forEach(f=>{if(l.flags.includes(f.name))setNum(f.col,rn,1)});
+    for(const [c,q] of Object.entries(l.q)){const ic=invCol(c);if(ic&&q)setNum(ic.col,rn,q)}
+    if(l.notes)setStr('U',rn,l.notes)});
+  const T=totals(lines.slice(0,74));let sum=0;
+  T.forEach(t=>{setCached(t.col,78,t.q);setCached(t.col,79,+(t.amt).toFixed(2));sum+=t.amt});setCached('U',79,+sum.toFixed(2));
+  sst.setAttribute('count',uses);sst.setAttribute('uniqueCount',strs.length);
+  const hd='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',ser=d=>{const x=S.serializeToString(d);return x.startsWith('<?xml')?x:hd+x};
+  zip.file('xl/worksheets/sheet1.xml',ser(sh));zip.file('xl/sharedStrings.xml',ser(sd));
+  return zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function invMeta(){const s=fmtDot(invWeek),e=fmtDot(addDays(invWeek,6)),L=linesFor(invWeek),sum=L.reduce((a,l)=>a+lineAmt(l),0);
+  const tk=t=>t.replace(/\{start\}/g,s).replace(/\{end\}/g,e).replace(/\{today\}/g,fmtDot(todayISO()));
+  let name=tk(cfg.invFile||DEF.invFile).replace(/[\\/:*?"<>|]+/g,'-');if(!/\.xlsx$/i.test(name))name+='.xlsx';
+  return {L,name,subject:tk(cfg.invSub||DEF.invSub),body:`Invoice for ${s} – ${e}\n${L.length} job${L.length===1?'':'s'} · Total ${money(sum)}`+(cfg.sign.trim()?'\n\n'+cfg.sign.trim():'')}}
+$('invSave').addEventListener('click',async()=>{
+  const m=invMeta();if(!m.L.length){toast('No jobs on this invoice yet');return}
+  try{const url=URL.createObjectURL(await buildInvoice(m.L)),a=document.createElement('a');a.href=url;a.download=m.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Saved to Downloads — now tap 2 · Open Gmail, then the paperclip');
+    const e=encodeURIComponent;$('invMail').href=`mailto:${e(cfg.broker||'')}?subject=${e(m.subject)}&body=${e(m.body)}`;$('invMail').classList.remove('hid')}
+  catch(e){toast(e.message==='loading'?'Still loading — try again in a moment':'Could not build the file')}
+});
+
+// settings
+function fillCols(){
+  const c=cols(),opts=(sel,none)=>(none?'<option value="">(none)</option>':'')+data.headers.map((h,j)=>`<option value="${j}"${j===sel?' selected':''}>${esc(h)}</option>`).join('');
+  $('sAcct').innerHTML=opts(c.acct);$('sAddr').innerHTML=opts(c.addr);
+}
+function openSet(){$('sTo').value=cfg.to;$('sCc').value=cfg.cc;$('sSub').value=cfg.sub;$('sSign').value=cfg.sign;$('sCodes').value=cfg.codes.join('\n');$('sBroker').value=cfg.broker||'';$('sInvSub').value=cfg.invSub||DEF.invSub;$('sInvFile').value=cfg.invFile||DEF.invFile;
+  $('sRates').innerHTML=INV_CODES.map(ic=>`<div><label for="rt-${ic.code}">${ic.code} · ${ic.desc}</label><input id="rt-${ic.code}" inputmode="decimal" data-rate="${ic.code}" value="${rateOf(ic)}"></div>`).join('');fillCols();show('setSheet')}
+function saveSet(){
+  const map=v=>v===''?null:+v;
+  cfg.to=$('sTo').value.trim();cfg.cc=$('sCc').value.trim();cfg.sub=$('sSub').value||DEF.sub;cfg.sign=$('sSign').value;
+  const cs=$('sCodes').value.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean);cfg.codes=cs.length?[...new Set(cs)]:DEF.codes;
+  cfg.acct=map($('sAcct').value);cfg.addr=map($('sAddr').value);
+  cfg.broker=$('sBroker').value.trim();cfg.invSub=$('sInvSub').value||DEF.invSub;cfg.invFile=$('sInvFile').value||DEF.invFile;
+  cfg.rates={};document.querySelectorAll('[data-rate]').forEach(i=>{const n=parseFloat(i.value);if(!isNaN(n))cfg.rates[i.dataset.rate]=n});
+  save('cfg',cfg);
+}
+$('setBtn').addEventListener('click',openSet);
+$('setBack').addEventListener('click',()=>{saveSet();show(null);renderList()});
+$('clrDone').addEventListener('click',()=>{done={};save('done',done);toast('Cleared')});
+
+renderList();
+setTimeout(runGeo,1500);
+}
+</script>
+</body>
+</html>
